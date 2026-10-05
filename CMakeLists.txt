@@ -14,7 +14,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(MPFR REQUIRED IMPORTED_TARGET mpfr)
 
-# ---------------------------------------------------------------- core library
+# core library
 # UI-free numeric core: formats, MPFR reference, dynamic loader, scanner.
 # The Qt-dependent number formatting it reuses is listed explicitly, so the core
 # still needs nothing beyond QtCore/Gui.
@@ -32,7 +32,7 @@ target_link_libraries(ulpscope_core
   PRIVATE Qt6::Core ${CMAKE_DL_LIBS}
 )
 
-# ---------------------------------------------------------------- demo library
+# demo library
 # Stand-in for "an llvm-libc build". Contains both a correct implementation and
 # deliberately mis-rounded ones so the ULP machinery has something to find.
 add_library(ulpscope_demo SHARED demo/bf16_demo.cpp)
@@ -42,7 +42,7 @@ set_target_properties(ulpscope_demo PROPERTIES
   POSITION_INDEPENDENT_CODE ON
 )
 
-# ---------------------------------------------------------------- application
+# application
 qt_add_executable(ulpscope
   src/main.cpp
   src/ui/mainwindow.cpp
@@ -57,7 +57,7 @@ target_compile_definitions(ulpscope PRIVATE
 )
 add_dependencies(ulpscope ulpscope_demo)
 
-# ---------------------------------------------------------------- unit tests
+# unit tests
 enable_testing()
 add_executable(ulpscope_tests tests/test_main.cpp)
 target_link_libraries(ulpscope_tests PRIVATE ulpscope_core Qt6::Core Qt6::Gui)

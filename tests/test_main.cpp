@@ -1,8 +1,10 @@
 // Headless smoke test: load the demo library, scan, check the numbers look
 // sane. Built as part of the normal build and run by `ctest`.
+// #include<bits/ stdc++.h>
 #include <cstdio>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 
 #include "core/dynlib.h"
 #include "core/exporter.h"
@@ -12,6 +14,7 @@
 #include "core/scan.h"
 #include "core/sweep.h"
 
+// using namespace std;
 using namespace ulpscope;
 
 static int failures = 0;
@@ -134,6 +137,10 @@ static void testRegistry() {
   check(f64 && f64->decode(1ull) == std::ldexp(1.0, -1074), "f64 min denormal");
 
   const FloatFormat *e5m2 = FloatFormat::byName("e5m2");
+  /*
+    const FloatFormat *e5m3 = FloatFormat::byName("e4m3");
+  */
+  //check(e5m3 && e5m3->inputCount() == 255, "e5m3 has 255 imputs");
   check(e5m2 && e5m2->inputCount() == 256, "e5m2 has 256 inputs");
   check(e5m2 && e5m2->maxFinite() == 57344.0, "e5m2 max finite");
 

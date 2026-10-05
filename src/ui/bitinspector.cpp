@@ -45,7 +45,7 @@ BitInspector::BitInspector(QWidget *parent) : QWidget(parent) {
   connect(hexEdit_, &QLineEdit::editingFinished, this,
           [this] { onHexEdited(hexEdit_->text()); });
 
-  // --- clickable bit grid --------------------------------------------------
+  // clickable bit grid
   bitBox_ = new QGroupBox(QStringLiteral("Toggle bits"), this);
   bitGrid_ = new QGridLayout(bitBox_);
   bitGrid_->setSpacing(2);
@@ -53,7 +53,7 @@ BitInspector::BitInspector(QWidget *parent) : QWidget(parent) {
   bitGrid_->setAlignment(Qt::AlignTop);
   root->addWidget(bitBox_);
 
-  // --- readouts ------------------------------------------------------------
+  // readouts
   auto addField = [&](QGridLayout *g, int row, const QString &title) {
     auto *label = new QLabel(this);
     label->setTextFormat(Qt::RichText);
