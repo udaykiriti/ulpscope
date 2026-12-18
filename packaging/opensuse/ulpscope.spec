@@ -3,7 +3,7 @@ Version:        0.2.0
 Release:        0
 Summary:        Exhaustive ULP verification of low-precision and vector math functions
 License:        MIT
-URL:            https://github.com/udaykiriti/ulscope
+URL:            https://github.com/udaykiriti/ulpscope
 Source0:        %{url}/archive/refs/tags/v%{version}.tar.gz#/%{name}-%{version}.tar.gz
 ExclusiveArch:  x86_64
 BuildRequires:  cmake >= 3.20
@@ -22,7 +22,7 @@ loads the library under test with dlopen, including glibc libmvec style vector
 functions, and ships a GUI (ulpscope) and a CI checker (ulpscope-check).
 
 %prep
-%autosetup -n ulscope-%{version}
+%autosetup -n ulpscope-%{version}
 
 %build
 %cmake -G Ninja
