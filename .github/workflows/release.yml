@@ -57,6 +57,8 @@ jobs:
         env:
           LINUXDEPLOY_OUTPUT_VERSION: ${{ steps.version.outputs.version }}
           QMAKE: /usr/lib/qt6/bin/qmake
+          # offscreen too, so --selftest runs headless, as the smoke test below does
+          EXTRA_PLATFORM_PLUGINS: libqoffscreen.so
           APPIMAGE_EXTRACT_AND_RUN: 1  # no FUSE on the runner
         run: |
           base=https://github.com/linuxdeploy
