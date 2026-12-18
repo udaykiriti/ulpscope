@@ -1,0 +1,90 @@
+name: Release
+
+# A tag push builds and publishes a release. Running it by hand builds the same
+# files and keeps them as a workflow artifact, without publishing anything.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: version
+        run: |
+          project=$(sed -nE 's/^project\(ulpscope VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "${GITHUB_REF_NAME#v}" != "$project" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match project(ulpscope VERSION $project)"
+            exit 1
+          fi
+          echo "version=$project" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config g++ \
+            qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins \
+            libgl-dev libmpfr-dev file
+
+      - name: Build and test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build -j4
+          ctest --test-dir build --output-on-failure
+
+      - name: Install into AppDir
+        run: |
+          DESTDIR="$PWD/AppDir" cmake --install build
+          AppDir/usr/bin/ulpscope-check --version
+
+      - name: Tarball
+        run: |
+          name=ulpscope-${{ steps.version.outputs.version }}-linux-x86_64
+          mkdir -p dist
+          tar -C AppDir -czf "dist/$name.tar.gz" --transform "s,^usr,$name," usr
+
+      - name: AppImage
+        env:
+          LINUXDEPLOY_OUTPUT_VERSION: ${{ steps.version.outputs.version }}
+          QMAKE: /usr/lib/qt6/bin/qmake
+          APPIMAGE_EXTRACT_AND_RUN: 1  # no FUSE on the runner
+        run: |
+          base=https://github.com/linuxdeploy
+          wget -q $base/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          wget -q $base/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          chmod +x linuxdeploy*.AppImage
+          ./linuxdeploy-x86_64.AppImage --appdir AppDir --plugin qt \
+            --desktop-file AppDir/usr/share/applications/ulpscope.desktop \
+            --icon-file AppDir/usr/share/icons/hicolor/scalable/apps/ulpscope.svg \
+            --output appimage
+          app=dist/ulpscope-${{ steps.version.outputs.version }}-x86_64.AppImage
+          mv ulpscope-*.AppImage "$app"
+          # Smoke test: the bundled GUI runs headless and finds its demo library.
+          QT_QPA_PLATFORM=offscreen "$app" --selftest shot.png
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS && cat SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ulpscope-${{ steps.version.outputs.version }}
+          path: dist/
+
+      - name: Create GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "ulpscope ${{ steps.version.outputs.version }}" --generate-notes

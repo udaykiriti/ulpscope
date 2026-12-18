@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: g++, cc: gcc, cxx: g++, flags: ''}
+          - {name: clang++, cc: clang, cxx: clang++, flags: ''}
+          # -fno-sanitize=function: ulpscope calls __bf16 functions through a
+          # float signature on purpose; the ABI makes the two identical.
+          - name: asan+ubsan
+            cc: clang
+            cxx: clang++
+            flags: -fsanitize=address,undefined -fno-sanitize=function -fno-sanitize-recover=undefined -fno-omit-frame-pointer
+    env:
+      ASAN_OPTIONS: detect_leaks=0
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config g++ clang \
+            qt6-base-dev qt6-qpa-plugins libgl-dev libmpfr-dev
+
+      # The runner's mmap ASLR entropy breaks ASan's fixed shadow layout.
+      - name: Reduce ASLR entropy for sanitizers
+        if: matrix.flags != ''
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+          "-DCMAKE_CXX_FLAGS=${{ matrix.flags }}"
+          "-DCMAKE_EXE_LINKER_FLAGS=${{ matrix.flags }}"
+          "-DCMAKE_SHARED_LINKER_FLAGS=${{ matrix.flags }}"
+
+      - name: Build
+        run: cmake --build build -j4
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      # The checker's own report on the demo library, kept as an example of
+      # what a CI job gets. The demo has deliberate defects, so exit 1 is expected.
+      - name: Check the demo library
+        if: matrix.name == 'g++'
+        run: |
+          set +e
+          build/ulpscope-check build/libulpscope_demo.so --json ulp-report.json
+          test $? -eq 1
+
+      - name: Screenshots
+        if: matrix.name == 'g++'
+        run: build/ulpscope --selftest screenshots/ulpscope.png
+
+      - name: Install
+        if: matrix.flags == ''
+        run: |
+          cmake --install build --prefix "$RUNNER_TEMP/inst"
+          "$RUNNER_TEMP/inst/bin/ulpscope" --version
+          "$RUNNER_TEMP/inst/bin/ulpscope-check" --version
+          test -f "$RUNNER_TEMP/inst/share/applications/ulpscope.desktop"
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.name == 'g++'
+        with:
+          name: report-and-screenshots
+          path: |
+            ulp-report.json
+            screenshots/
