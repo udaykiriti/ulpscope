@@ -316,3 +316,36 @@ extern "C" __attribute__((visibility("default"))) double powbf16_d(double x,
   const double b = static_cast<double>(static_cast<bf16>(y));
   return static_cast<double>(static_cast<bf16>(std::pow(a, b)));
 }
+// ------------------------------------------- vector ABI (libmvec-style SIMD)
+
+#if defined(__x86_64__)
+#include <immintrin.h>
+
+#define DEMO_EXPORT extern "C" __attribute__((visibility("default")))
+
+// Correct in every lane.
+DEMO_EXPORT __m128 _ZGVbN4v_sqrtf(__m128 x) { return _mm_sqrt_ps(x); }
+DEMO_EXPORT __m128d _ZGVbN2v_sqrt(__m128d x) { return _mm_sqrt_pd(x); }
+
+// Two vector arguments; fmod is exact, so every lane must match.
+DEMO_EXPORT __m128 _ZGVbN4vv_fmodf(__m128 x, __m128 y) {
+  alignas(16) float a[4], b[4];
+  _mm_store_ps(a, x);
+  _mm_store_ps(b, y);
+  for (int i = 0; i < 4; ++i)
+    a[i] = std::fmod(a[i], b[i]);
+  return _mm_load_ps(a);
+}
+
+// A lane bug: the last lane returns the square root of lane 0's input. Only a
+// scan that rotates its input through the lanes, with different values in the
+// others, can see it.
+DEMO_EXPORT __attribute__((target("avx2"))) __m256 _ZGVdN8v_sqrtf(__m256 x) {
+  alignas(32) float a[8];
+  _mm256_store_ps(a, _mm256_sqrt_ps(x));
+  alignas(32) float in[8];
+  _mm256_store_ps(in, x);
+  a[7] = std::sqrt(in[0]);
+  return _mm256_load_ps(a);
+}
+#endif

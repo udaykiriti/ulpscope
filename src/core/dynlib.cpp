@@ -9,6 +9,10 @@
 
 #include <dlfcn.h>
 
+#if defined(__x86_64__)
+#include <immintrin.h>
+#endif
+
 namespace ulpscope {
 
 const char *callConvName(CallConv c) {
@@ -17,6 +21,10 @@ const char *callConvName(CallConv c) {
   case CallConv::Native16: return "16-bit native (bf16/_Float16)";
   case CallConv::Float: return "float f(float)";
   case CallConv::Integer8: return "uint8_t f(uint8_t)";
+  case CallConv::VecF32x4: return "vector 4 x float (SSE)";
+  case CallConv::VecF64x2: return "vector 2 x double (SSE)";
+  case CallConv::VecF32x8: return "vector 8 x float (AVX2)";
+  case CallConv::VecF64x4: return "vector 4 x double (AVX2)";
   case CallConv::Unknown: return "unknown";
   }
   return "?";
@@ -35,6 +43,13 @@ const char *callConvDescription(CallConv c) {
   case CallConv::Integer8:
     return "Argument and result are a plain 8-bit value (fp8 e4m3/e5m2), "
            "passed and returned as integers.";
+  case CallConv::VecF32x4:
+  case CallConv::VecF64x2:
+  case CallConv::VecF32x8:
+  case CallConv::VecF64x4:
+    return "x86-64 vector function ABI (libmvec, OpenMP declare simd). Each "
+           "input goes into a rotating lane and the other lanes hold different "
+           "values, so per-lane and cross-lane bugs both show up.";
   case CallConv::Unknown:
     return "No calling convention selected.";
   }
@@ -106,7 +121,10 @@ std::vector<std::string> listElfSymbols(const std::string &path,
         break;
       if (sym.st_name == 0 || sym.st_name >= strings.size())
         continue;
-      if (ELF64_ST_TYPE(sym.st_info) != STT_FUNC)
+      // glibc picks most libm and libmvec entry points at load time through
+      // IFUNC; dlsym resolves those like plain functions.
+      const int type = ELF64_ST_TYPE(sym.st_info);
+      if (type != STT_FUNC && type != STT_GNU_IFUNC)
         continue;
       if (sym.st_shndx == SHN_UNDEF)
         continue;
@@ -169,7 +187,67 @@ int DynamicLibrary::inferArgCount(const std::string &symbol) {
   return -1;
 }
 
+int callConvLanes(CallConv c) {
+  switch (c) {
+  case CallConv::VecF64x2: return 2;
+  case CallConv::VecF32x4:
+  case CallConv::VecF64x4: return 4;
+  case CallConv::VecF32x8: return 8;
+  default: return 1;
+  }
+}
+
+bool parseVectorAbi(const std::string &symbol, CallConv *conv, int *nargs,
+                    std::string *scalar) {
+  // _ZGV <isa> <mask> <lanes> <params> _ <name>
+  if (symbol.rfind("_ZGV", 0) != 0 || symbol.size() < 9)
+    return false;
+  const char isa = symbol[4];
+  if (symbol[5] != 'N') // masked variants take an extra mask argument
+    return false;
+  size_t i = 6;
+  int lanes = 0;
+  while (i < symbol.size() && symbol[i] >= '0' && symbol[i] <= '9')
+    lanes = lanes * 10 + (symbol[i++] - '0');
+  int v = 0;
+  while (i < symbol.size() && symbol[i] == 'v') {
+    ++v;
+    ++i;
+  }
+  if (i >= symbol.size() || symbol[i] != '_' || v < 1 || i + 1 >= symbol.size())
+    return false;
+
+  // shortcut: AVX-512 ('e') is not wired up, add it with a zmm thunk when there
+  // is a machine to test it on.
+  int width = 0;
+  if (isa == 'b')
+    width = 128;
+  else if (isa == 'c' || isa == 'd')
+    width = 256;
+  else
+    return false;
+
+  CallConv c = CallConv::Unknown;
+  if (width == 128 && lanes == 4) c = CallConv::VecF32x4;
+  if (width == 128 && lanes == 2) c = CallConv::VecF64x2;
+  if (width == 256 && lanes == 8) c = CallConv::VecF32x8;
+  if (width == 256 && lanes == 4) c = CallConv::VecF64x4;
+  if (c == CallConv::Unknown)
+    return false;
+
+  if (conv)
+    *conv = c;
+  if (nargs)
+    *nargs = v;
+  if (scalar)
+    *scalar = symbol.substr(i + 1);
+  return true;
+}
+
 CallConv guessCallConv(const std::string &symbol) {
+  if (CallConv vc; parseVectorAbi(symbol, &vc, nullptr, nullptr))
+    return vc;
+
   // Check the long, unambiguous spellings first. Anything ending in a bare "f"
   // is ambiguous between "float" and "sqrt"/"fmin"-style names, so only trust
   // it when the stripped stem is a known function.
@@ -249,6 +327,115 @@ float nativeArg16(uint64_t bits16) {
   return f;
 }
 
+// Calls a vector-ABI function on one input. The input goes into lane
+// `bits % lanes`, so a scan visits every lane, and the other lanes hold
+// distinct in-domain values, so a lane that reads its neighbour's data gives a
+// wrong answer instead of a lucky right one.
+template <typename T, int N, typename Call>
+bool vectorLanes(const double *in, const uint64_t *inBits, int nargs,
+                 double *out, Call call) {
+  uint64_t key;
+  if (inBits) {
+    key = inBits[0];
+  } else {
+    std::memcpy(&key, &in[0], sizeof(key));
+    key ^= key >> 29;
+  }
+  const int lane = static_cast<int>(key % N);
+  alignas(64) T a[2][N];
+  alignas(64) T r[N];
+  for (int k = 0; k < nargs; ++k)
+    for (int j = 0; j < N; ++j)
+      a[k][j] = j == lane ? static_cast<T>(in[k]) : static_cast<T>(1.25 + 0.5 * j);
+  call(a[0], a[1], r);
+  *out = static_cast<double>(r[lane]);
+  return true;
+}
+
+#if defined(__x86_64__)
+using V1f4 = __m128 (*)(__m128);
+using V2f4 = __m128 (*)(__m128, __m128);
+using V1d2 = __m128d (*)(__m128d);
+using V2d2 = __m128d (*)(__m128d, __m128d);
+using V1f8 = __m256 (*)(__m256);
+using V2f8 = __m256 (*)(__m256, __m256);
+using V1d4 = __m256d (*)(__m256d);
+using V2d4 = __m256d (*)(__m256d, __m256d);
+
+void callF32x4(void *fn, int n, const float *a, const float *b, float *r) {
+  const __m128 x = _mm_load_ps(a);
+  _mm_store_ps(r, n == 1 ? asFn<V1f4>(fn)(x) : asFn<V2f4>(fn)(x, _mm_load_ps(b)));
+}
+void callF64x2(void *fn, int n, const double *a, const double *b, double *r) {
+  const __m128d x = _mm_load_pd(a);
+  _mm_store_pd(r, n == 1 ? asFn<V1d2>(fn)(x) : asFn<V2d2>(fn)(x, _mm_load_pd(b)));
+}
+// The 256-bit thunks must themselves be compiled for AVX: only then does the
+// compiler pass __m256 in ymm registers, which is what the callee expects.
+__attribute__((target("avx"))) void callF32x8(void *fn, int n, const float *a,
+                                              const float *b, float *r) {
+  const __m256 x = _mm256_load_ps(a);
+  _mm256_store_ps(r, n == 1 ? asFn<V1f8>(fn)(x)
+                            : asFn<V2f8>(fn)(x, _mm256_load_ps(b)));
+}
+__attribute__((target("avx"))) void callF64x4(void *fn, int n, const double *a,
+                                              const double *b, double *r) {
+  const __m256d x = _mm256_load_pd(a);
+  _mm256_store_pd(r, n == 1 ? asFn<V1d4>(fn)(x)
+                            : asFn<V2d4>(fn)(x, _mm256_load_pd(b)));
+}
+#endif
+
+bool callVector(void *fn, CallConv conv, const double *in,
+                const uint64_t *inBits, int nargs, double *out,
+                std::string *error) {
+  if (nargs > 2) {
+    if (error)
+      *error = "vector functions with more than 2 arguments are not supported";
+    return false;
+  }
+#if defined(__x86_64__)
+  const bool wide = conv == CallConv::VecF32x8 || conv == CallConv::VecF64x4;
+  // isa 'd' callees use AVX2 instructions, so require it for both 256-bit
+  // variants rather than risk SIGILL inside the library.
+  if (wide && !__builtin_cpu_supports("avx2")) {
+    if (error)
+      *error = "this CPU has no AVX2, so 256-bit vector functions cannot run";
+    return false;
+  }
+  switch (conv) {
+  case CallConv::VecF32x4:
+    vectorLanes<float, 4>(in, inBits, nargs, out, [&](float *a, float *b, float *r) {
+      callF32x4(fn, nargs, a, b, r);
+    });
+    break;
+  case CallConv::VecF64x2:
+    vectorLanes<double, 2>(in, inBits, nargs, out, [&](double *a, double *b, double *r) {
+      callF64x2(fn, nargs, a, b, r);
+    });
+    break;
+  case CallConv::VecF32x8:
+    vectorLanes<float, 8>(in, inBits, nargs, out, [&](float *a, float *b, float *r) {
+      callF32x8(fn, nargs, a, b, r);
+    });
+    break;
+  default:
+    vectorLanes<double, 4>(in, inBits, nargs, out, [&](double *a, double *b, double *r) {
+      callF64x4(fn, nargs, a, b, r);
+    });
+    break;
+  }
+  if (error)
+    error->clear();
+  return true;
+#else
+  (void)fn; (void)conv; (void)in; (void)inBits; (void)out;
+  if (error)
+    *error = "vector functions are only supported on x86-64";
+  return false;
+#endif
+}
+
 } // namespace
 
 bool DynamicLibrary::call(void *fn, CallConv conv, const double *in,
@@ -282,6 +469,9 @@ bool DynamicLibrary::call(void *fn, CallConv conv, const double *in,
       *error = "no calling convention selected";
     return false;
   }
+  if (callConvLanes(conv) > 1)
+    return callVector(fn, conv, in, inBits, nargs, out, error);
+
   const double x = in[0];
   const double y = nargs > 1 ? in[1] : 0.0;
   const double z = nargs > 2 ? in[2] : 0.0;

@@ -175,7 +175,7 @@ QVariant WorstTableModel::data(const QModelIndex &index, int role) const {
                "input   %1 = %2 (%3)\n"
                "expected %4\n"
                "actual   %5\n"
-               "%6 UPL apart")
+               "%6 ULP apart")
         .arg(formatBitPattern(s.inputBits, fmt), formatExact(s.input),
              QString::fromLatin1(className(fmt.classify(s.inputBits))),
              formatExact(s.expected), formatExact(s.actual),

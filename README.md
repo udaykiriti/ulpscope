@@ -1,6 +1,9 @@
 # ulpscope
 
-**Exhaustive ULP verification for bf16, f16 and fp8.**
+**Exhaustive ULP verification for bf16, f16 and fp8, and sampled checks for
+f32, f64 and SIMD vector math.**
+
+![A scan of lgammabf16: the ULP plot, the worst-case table and the scan options](docs/screenshots/ulpscope-scan.png)
 
 `bfloat16` and `float16` have only 65,536 distinct inputs. That means you can
 check *every single one* against a correctly rounded MPFR reference, instantly,
@@ -18,8 +21,9 @@ guessing from a handful of spot checks.
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build -j
-ctest --test-dir build --output-on-failure   # 210 checks
-./build/ulpscope
+ctest --test-dir build --output-on-failure   # 234 checks
+./build/ulpscope                              # the GUI
+./build/ulpscope-check /lib64/libmvec.so.1    # headless, for CI
 ```
 
 A demo library with deliberately varied quality is loaded on startup, so there
@@ -74,6 +78,8 @@ than a 100 percent mismatch rate.
 **Tolerance.** Declare 1 ULP acceptable when a function genuinely cannot be
 correctly rounded everywhere. Zero, the default, demands correct rounding.
 
+![Library sweep of the demo library, worst functions first](docs/screenshots/ulpscope-sweep.png)
+
 ### Analyse
 
 **ULP plot.** Input on x, error in ULP on y. Click a point to see the input,
@@ -93,6 +99,79 @@ CSV, and the whole library sweep as CSV. The case limit is adjustable.
 
 ---
 
+## Command line and CI
+
+`ulpscope-check` runs the library sweep without a display and sets its exit
+status, so a CI job fails when a math library gets worse.
+
+```sh
+ulpscope-check libm.so.6 sinf expf --format f32     # fail on any mismatch
+ulpscope-check build/libfoo.so --tolerance 1        # allow 1 ULP
+ulpscope-check build/libfoo.so --json report.json   # machine-readable report
+ulpscope-check build/libfoo.so --baseline main.json # fail only on regressions
+ulpscope-check new/libfoo.so --compare old/libfoo.so  # two builds side by side
+```
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | pass |
+| 1 | a function is above tolerance, or with `--baseline`/`--compare`, worse than before |
+| 2 | usage error, or the library cannot be loaded |
+
+With no symbol names it checks every exported function that has a reference
+and a known arity, the same set as **Scan all functions** in the GUI.
+
+A regression is a higher mismatch *rate*, a larger maximum error, a function
+that ran before and now fails or is missing, or a new function that is not
+clean. Rates rather than counts, so a report taken with a different
+`--sample` size still compares fairly.
+
+`--sample N` and `--range lo:hi` (bit patterns, hex accepted) select inputs
+the same way as the GUI. `--format` sets the format for names that do not
+imply one, so `sinf` from libm is checked as f32 rather than bf16.
+
+A CI step can keep the report from the main branch and gate pull requests on
+it:
+
+```yaml
+- run: ulpscope-check build/libmymath.so --baseline ci/ulp-baseline.json --json ulp.json
+- uses: actions/upload-artifact@v4
+  if: always()
+  with: { name: ulp-report, path: ulp.json }
+```
+
+---
+
+## Vector (SIMD) functions
+
+ulpscope calls functions that use the x86-64 vector function ABI, the
+`_ZGV<isa>N<lanes><v...>_<name>` symbols exported by glibc's libmvec and by
+OpenMP `declare simd`. Format, ABI and arity all come from the name:
+`_ZGVdN8v_sinf` is eight floats in a ymm register, checked as f32 against
+`sin`.
+
+Each input goes into a rotating lane, chosen from its bits, and the other
+lanes hold different values. A scan therefore exercises every lane, and a
+lane that reads its neighbour's data gives a wrong answer instead of a lucky
+right one. The demo's `_ZGVdN8v_sqrtf` has exactly that bug in its last lane,
+and the sweep finds it on about one input in eight.
+
+Checking all of glibc's libmvec takes one command:
+
+```sh
+ulpscope-check /lib64/libmvec.so.1
+```
+
+On glibc 2.44 that reports all 153 SSE, AVX and AVX2 entry points within
+4 ULP, which is the bound glibc documents for libmvec.
+
+Supported: SSE (`b`, 128-bit) and AVX/AVX2 (`c`, `d`, 256-bit), float and
+double, one or two vector arguments. The 256-bit variants need an AVX2 CPU.
+Masked variants, AVX-512 (`e`), and linear or uniform parameters, such as
+`sincos`, are not called.
+
+---
+
 ## Pointing it at your own library
 
 ulpscope never links against your math library. It reaches it through `dlsym`,
@@ -107,6 +186,7 @@ The **ABI** selector says how to call it.
 | `uint8_t f(uint8_t)` | `uint8_t f(uint8_t)` | fp8 e4m3 and e5m2, which have no native type |
 | `double` | `double f(double)` | wrappers, or anything that promotes its argument |
 | `float` | `float f(float)` | an honest f32 implementation |
+| `vector 4 x float (SSE)` and others | `__m128 f(__m128)`, `__m256d f(__m256d)`, ... | libmvec and OpenMP `declare simd` functions |
 
 The ABI and the format are both inferred from the symbol name. `sqrte4m3`
 implies e4m3 and the integer ABI; `exp_f32` implies f32 and float. Choosing
@@ -192,6 +272,8 @@ deliberately varies in quality so the plot shows something on first run.
 | `loge5m2` | widens through f16 first, so double-rounded | fp8 rounding errors |
 | `log2_viaf32` | computes in f32 and widens | f64 errors; needs a reference override |
 | `fmaxf`, `fdimf` | wrong at the signed-zero boundary | found only by neighbouring args |
+| `_ZGVbN4v_sqrtf`, `_ZGVbN2v_sqrt`, `_ZGVbN4vv_fmodf` | correct in every lane | 0 mismatches |
+| `_ZGVdN8v_sqrtf` | last lane returns lane 0's result | about one input in eight |
 
 `lgammabf16_d`, `sqrtbf16_d` and `powbf16_d` are double-ABI wrappers,
 `sqrt_f32` and `lgamma_f32` are float-ABI, `sqrtf16`, `expf16`, `sinf16` and
@@ -255,6 +337,13 @@ To ask "does this filter match anything?", use `countAdmittedInputs(cfg, cap)`.
 Never enumerate: the enumeration is the thing that kills you. This one was
 learned the hard way, when an inverted confirmation dialog meant that answering
 "don't sample" was the option that ran the impossible scan.
+
+### glibc's math functions are IFUNCs, not plain functions
+
+Most libm and libmvec entry points are `STT_GNU_IFUNC` symbols: glibc picks the
+implementation for the CPU at load time. A symbol reader that keeps only
+`STT_FUNC` sees two thirds of libmvec vanish without an error. `dlsym`
+resolves an IFUNC like any function, so `listElfSymbols` accepts both.
 
 ### A wrong calling convention does not fail, it returns garbage
 
@@ -322,10 +411,13 @@ src/core/     numeric core, with no GUI dependencies
   scan.*        the scan engine, input filters, ULP comparison
   sweep.*       checking every function in a library
   exporter.*    test vector and CSV generation
+  report.*      JSON reports and the regression check
+src/cli/      ulpscope-check, the headless checker
 src/ui/       Qt 6 widgets
 demo/         the stand-in library
 bench/        plot repaint benchmark
 tests/        the ctest suite
+packaging/    Arch PKGBUILD and openSUSE spec
 ```
 
 `src/core` depends only on `QtCore` and `QtGui`, so the numeric core can be
@@ -335,7 +427,8 @@ reused from a command-line harness or a test without a display.
 
 ## Testing
 
-`ctest` runs 210 checks. The parts worth knowing about:
+`ctest` runs 234 checks, plus two runs of `ulpscope-check` against the demo
+library: one that must fail and one that must pass. The parts worth knowing about:
 
 - **Exhaustive round trips** for e4m3, e5m2, f16 and bf16: all 256 or 65,536
   inputs decode and re-encode identically, plus a sampled f32 check.
@@ -359,6 +452,10 @@ reused from a command-line harness or a test without a display.
   override.
 - **Calling-convention inference**, including that it declines to guess when a
   name is ambiguous.
+- **Vector ABI**: name parsing, and scans that find a single-lane bug while
+  passing the correct vector functions.
+- **Reports**: a JSON round trip, and every kind of regression detected,
+  without flagging the same mismatch rate at a different sample size.
 
 Two helpers for headless machines:
 
@@ -366,3 +463,24 @@ Two helpers for headless machines:
 ./build/ulpscope --selftest shot.png   # runs scans, writes screenshots
 cmake --build build --target ulpscope_bench   # repaint time and painted pixels
 ```
+
+---
+
+## Installing
+
+`cmake --install build` puts `ulpscope` and `ulpscope-check` in `bin/`, and the
+demo library in `lib/ulpscope/`, where the installed GUI finds it.
+
+Packages are built from a release tag:
+
+- **Arch Linux**: `packaging/arch/PKGBUILD`, then `makepkg -si`.
+- **openSUSE**: `packaging/opensuse/ulpscope.spec`, for `rpmbuild` or the Open
+  Build Service.
+
+Both run the test suite while building.
+
+---
+
+## License
+
+MIT. See [LICENSE](LICENSE).

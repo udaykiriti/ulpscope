@@ -51,7 +51,7 @@ QVariant SweepModel::data(const QModelIndex &index, int role) const {
         return QStringLiteral("cancelled");
       if (!s->ok)
         return QString::fromStdString(s->error);
-      return s->mismatchCount ? QStringLiteral("%1 mismatching")
+      return s->mismatchCount ? QStringLiteral("mismatching")
                               : QStringLiteral("correct");
     case ColInputs: return QVariant::fromValue(static_cast<qulonglong>(s->total));
     case ColMismatches:

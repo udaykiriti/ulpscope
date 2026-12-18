@@ -50,7 +50,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 #ifndef ULPSCOPE_DEMO_SO
   const QString demo = QStringLiteral("ulpscope_demo");
 #else
-  const QString demo = QStringLiteral(ULPSCOPE_DEMO_SO);
+  QString demo = QStringLiteral(ULPSCOPE_DEMO_SO);
+#endif
+#ifdef ULPSCOPE_DEMO_INSTALLED
+  // An installed copy has no build tree; use the demo installed beside it.
+  if (!QFileInfo::exists(demo))
+    demo = QStringLiteral(ULPSCOPE_DEMO_INSTALLED);
 #endif
   loadLibrary(demo);
 }
@@ -215,6 +220,9 @@ void MainWindow::buildUi() {
                     static_cast<int>(CallConv::Float));
   convBox_->addItem(QString::fromLatin1(callConvName(CallConv::Integer8)),
                     static_cast<int>(CallConv::Integer8));
+  for (CallConv c : {CallConv::VecF32x4, CallConv::VecF64x2,
+                     CallConv::VecF32x8, CallConv::VecF64x4})
+    convBox_->addItem(QString::fromLatin1(callConvName(c)), static_cast<int>(c));
   // From here on the ABI is the user's decision, and auto-detection stops.
   convBox_->setCurrentIndex(0);
   convBox_->setToolTip(QStringLiteral(
@@ -876,11 +884,7 @@ void MainWindow::onSymbolChanged() {
   config_.nargs = argsBox_->value();
 
   const CallConv c = config_.conv;
-  convBox_->setToolTip(QString::fromLatin1(
-      c == CallConv::Native16
-          ? callConvDescription(CallConv::Native16)
-          : c == CallConv::Double ? callConvDescription(CallConv::Double)
-                                  : callConvDescription(CallConv::Float)));
+  convBox_->setToolTip(QString::fromLatin1(callConvDescription(c)));
 
   // Warn when we cannot say what the correct answer is, rather than silently
   // reporting every input as a mismatch. The scan refuses outright now, but
@@ -1184,7 +1188,7 @@ void MainWindow::refreshStatus() {
                           .arg(r->mismatchCount);
 
   QString text =
-      QStringLiteral("%1 · %2 inputs · %3 mismatches · worst %4 UPL at %5")
+      QStringLiteral("%1 · %2 inputs · %3 mismatches · worst %4 ULP at %5")
           .arg(fmtName)
           .arg(r->total)
           .arg(bad)

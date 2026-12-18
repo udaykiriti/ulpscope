@@ -1,4 +1,5 @@
 #include "core/mpfrref.h"
+#include "core/dynlib.h"
 
 #include <algorithm>
 #include <cmath>
@@ -7,6 +8,9 @@ namespace ulpscope {
 
 std::string baseName(const std::string &symbol) {
   std::string s = symbol;
+  // A vector-ABI name is the scalar name behind a "_ZGV..._" prefix.
+  if (std::string scalar; parseVectorAbi(symbol, nullptr, nullptr, &scalar))
+    s = scalar;
   while (!s.empty() && s.front() == '_')
     s.erase(s.begin());
 

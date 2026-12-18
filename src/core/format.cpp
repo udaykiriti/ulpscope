@@ -1,4 +1,5 @@
 #include "core/format.h"
+#include "core/dynlib.h"
 
 #include "core/mpfr_util.h"
 
@@ -72,6 +73,10 @@ int FloatFormat::indexByName(const char *name) {
 }
 
 int FloatFormat::indexImpliedByName(const std::string &symbol) {
+  if (CallConv vc; parseVectorAbi(symbol, &vc, nullptr, nullptr))
+    return indexByName(vc == CallConv::VecF32x4 || vc == CallConv::VecF32x8
+                           ? "f32"
+                           : "f64");
   struct Suffix {
     const char *text;
     const char *format;

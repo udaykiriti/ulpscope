@@ -13,6 +13,7 @@
 #include "core/mpfrref.h"
 #include "core/scan.h"
 #include "core/sweep.h"
+#include "core/report.h"
 
 // using namespace std;
 using namespace ulpscope;
@@ -385,6 +386,88 @@ static void testConventionAndFormatGuessing() {
   for (const Case &c : cases)
     check(guessCallConv(c.symbol) == c.conv,
           (std::string("call convention for ") + c.symbol).c_str());
+}
+
+static void testReport() {
+  auto row = [](const char *sym, bool ok, uint64_t total, uint64_t mis, uint64_t ulp) {
+    FunctionSummary f;
+    f.symbol = sym;
+    f.ok = ok;
+    f.total = total;
+    f.mismatchCount = mis;
+    f.maxUlp = ulp;
+    f.mismatchesPerClass[1] = mis;
+    return f;
+  };
+  const std::vector<FunctionSummary> base{row("a", true, 100, 2, 1), row("b", true, 100, 0, 0),
+                                          row("gone", true, 100, 0, 0),
+                                          row("broken", false, 0, 0, 0)};
+  std::vector<FunctionSummary> back;
+  std::string err;
+  check(reportFromJson(reportToJson(base, "lib.so", 0), &back, &err) &&
+            back.size() == 4 && back[0].mismatchCount == 2 &&
+            back[0].mismatchesPerClass[1] == 2 && !back[3].ok,
+        "report survives a JSON round trip");
+  check(!reportFromJson("{\"x\":1}", &back, &err), "foreign JSON is refused");
+  check(findRegressions(base, base).empty(), "a report does not regress against itself");
+
+  const std::vector<FunctionSummary> same{row("a", true, 200, 4, 1), row("b", true, 100, 0, 0),
+                                          row("gone", true, 100, 0, 0),
+                                          row("broken", false, 0, 0, 0)};
+  check(findRegressions(base, same).empty(), "same rate at a larger sample is no regression");
+  const auto worse = findRegressions(
+      base, {row("a", true, 100, 3, 2), row("b", false, 0, 0, 0), row("new", true, 10, 1, 1),
+             row("broken", false, 0, 0, 0)});
+  // a: rate and max ULP; b: stops running; new: not clean; gone: missing.
+  check(worse.size() == 5, "every kind of regression is reported");
+}
+
+static void testVectorAbi(const char *so) {
+  CallConv c = CallConv::Unknown;
+  int n = 0;
+  std::string scalar;
+  check(parseVectorAbi("_ZGVbN4v_sinf", &c, &n, &scalar) &&
+            c == CallConv::VecF32x4 && n == 1 && scalar == "sinf",
+        "parse _ZGVbN4v_sinf");
+  check(parseVectorAbi("_ZGVdN4vv_pow", &c, &n, &scalar) &&
+            c == CallConv::VecF64x4 && n == 2 && scalar == "pow",
+        "parse _ZGVdN4vv_pow");
+  check(!parseVectorAbi("_ZGVbM4v_sinf", &c, &n, &scalar), "masked is refused");
+  check(!parseVectorAbi("_ZGVeN16v_sinf", &c, &n, &scalar), "AVX-512 is refused");
+  check(!parseVectorAbi("_ZGVbN4l_sinf", &c, &n, &scalar), "linear param is refused");
+  check(!parseVectorAbi("sinf", &c, &n, &scalar), "scalar name is not vector");
+  check(MpfrRef::resolveBase("_ZGVcN8v_expf") == "exp", "vector name resolves");
+  check(DynamicLibrary::inferArgCount("_ZGVbN2vv_atan2") == 2, "vector arity");
+  check(FloatFormat::all()[FloatFormat::indexImpliedByName("_ZGVbN2v_sin")].name ==
+            std::string("f64"),
+        "vector double implies f64");
+  check(FloatFormat::all()[FloatFormat::indexImpliedByName("_ZGVdN8v_sinf")].name ==
+            std::string("f32"),
+        "vector float implies f32");
+
+#if defined(__x86_64__)
+  std::vector<std::string> syms{"_ZGVbN4v_sqrtf", "_ZGVbN2v_sqrt",
+                                "_ZGVbN4vv_fmodf"};
+  const bool avx2 = __builtin_cpu_supports("avx2");
+  if (avx2)
+    syms.push_back("_ZGVdN8v_sqrtf");
+  ScanConfig cfg;
+  const auto rows = LibrarySweep::run(so, syms, cfg);
+  check(rows.size() == syms.size(), "vector sweep row count");
+  for (const auto &r : rows) {
+    if (!r.ok) {
+      std::printf("  %s: %s\n", r.symbol.c_str(), r.error.c_str());
+      check(false, "vector scan runs");
+      continue;
+    }
+    const bool buggy = r.symbol == "_ZGVdN8v_sqrtf";
+    std::printf("  %s (%s): %llu/%llu mismatches\n", r.symbol.c_str(),
+                r.callConv.c_str(), (unsigned long long)r.mismatchCount,
+                (unsigned long long)r.total);
+    check(buggy ? r.mismatchCount > r.total / 16 : r.mismatchCount == 0,
+          buggy ? "lane bug is found" : "correct vector function is clean");
+  }
+#endif
 }
 
 // Cross-check the encoder against the compiler's own conversion, which is an
@@ -879,6 +962,8 @@ int main(int argc, char **argv) {
   testUnknownConventionIsRejected();
   testLibrary(so);
   testSweep(so);
+  testVectorAbi(so);
+  testReport();
   testScan(so);
 
   std::printf("%d/%d checks passed\n", checks - failures, checks);

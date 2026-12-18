@@ -27,6 +27,13 @@ enum class CallConv {
   // freestanding libc uses for fp8, and it is what llvm-libc's fp8 entry points
   // expect.
   Integer8,
+  // x86-64 vector function ABI, as used by glibc's libmvec and by OpenMP
+  // `declare simd`: the symbol _ZGV<isa>N<lanes><v...>_<name> takes and returns
+  // whole vectors. 128-bit is SSE (isa 'b'), 256-bit is AVX/AVX2 ('c', 'd').
+  VecF32x4,
+  VecF64x2,
+  VecF32x8,
+  VecF64x4,
   // Not a convention: the answer is "cannot tell from the name".
   Unknown,
 };
@@ -40,6 +47,16 @@ const char *callConvDescription(CallConv c);
 // because it produces garbage silently, so this only fires on unambiguous
 // spellings.
 CallConv guessCallConv(const std::string &symbol);
+
+// Parses a vector-ABI name such as "_ZGVbN4v_sinf". On success sets the
+// convention, the number of vector arguments and the scalar name ("sinf").
+// Masked variants ('M') and AVX-512 ('e') are not callable here and return
+// false, as does any linear or uniform parameter.
+bool parseVectorAbi(const std::string &symbol, CallConv *conv, int *nargs,
+                    std::string *scalar);
+
+// Lanes in a vector convention, 1 for the scalar ones.
+int callConvLanes(CallConv c);
 
 // Exported dynamic symbols of an ELF shared object, sorted and de-duplicated.
 // Read straight from the file's section headers rather than guessed from the

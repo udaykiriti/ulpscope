@@ -186,7 +186,7 @@ void BitInspector::setProbe(bool valid, double actual, double expected,
   } else if (ulpError == 0) {
     verdict = QStringLiteral("<span style='color:#2e8b57'>correct</span>");
   } else {
-    verdict = QStringLiteral("<span style='color:#d62728'>%1 UPL off</span>")
+    verdict = QStringLiteral("<span style='color:#d62728'>%1 ULP off</span>")
                   .arg(formatUlp(ulpError));
   }
   probeLabel_->setText(QStringLiteral("got %1<br>want %2<br>%3")
