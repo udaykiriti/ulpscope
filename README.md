@@ -3,6 +3,21 @@
 **Exhaustive ULP verification for bf16, f16 and fp8, and sampled checks for
 f32, f64 and SIMD vector math.**
 
+[![release](https://img.shields.io/github/v/tag/udaykiriti/ulpscope?label=release)](https://github.com/udaykiriti/ulpscope/tags)
+![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
+![Qt 6](https://img.shields.io/badge/GUI-Qt%206-41CD52?logo=qt&logoColor=white)
+![MPFR](https://img.shields.io/badge/reference-MPFR-8A2BE2)
+![Linux x86-64](https://img.shields.io/badge/platform-Linux%20x86--64-FCC624?logo=linux&logoColor=black)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+[Quick start](#quick-start) ·
+[What it does](#what-it-does) ·
+[Command line and CI](#command-line-and-ci) ·
+[SIMD](#vector-simd-functions) ·
+[Your own library](#pointing-it-at-your-own-library) ·
+[Sharp edges](#sharp-edges) ·
+[Installing](#installing)
+
 ![A scan of lgammabf16: the ULP plot, the worst-case table and the scan options](docs/screenshots/ulpscope-scan.png)
 
 `bfloat16` and `float16` have only 65,536 distinct inputs. That means you can
@@ -18,9 +33,23 @@ guessing from a handful of spot checks.
 
 ## Quick start
 
+Install the build dependencies: Qt 6 (Core, Gui, Widgets), MPFR with its
+headers, CMake 3.20+ and a C++20 compiler.
+
 ```sh
+sudo zypper install qt6-base-devel mpfr-devel cmake gcc-c++         # openSUSE
+sudo pacman -S --needed qt6-base mpfr cmake                         # Arch
+sudo apt install qt6-base-dev libmpfr-dev cmake g++                 # Debian, Ubuntu
+sudo dnf install qt6-qtbase-devel mpfr-devel cmake gcc-c++          # Fedora
+```
+
+Then build, test and run:
+
+```sh
+git clone https://github.com/udaykiriti/ulpscope.git
+cd ulpscope
 cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
-cmake --build build -j
+cmake --build build -j4
 ctest --test-dir build --output-on-failure   # 234 checks
 ./build/ulpscope                              # the GUI
 ./build/ulpscope-check /lib64/libmvec.so.1    # headless, for CI
@@ -30,7 +59,18 @@ A demo library with deliberately varied quality is loaded on startup, so there
 is something to look at immediately. Try `sqrtbf16` (clean), then
 `lgammabf16` (1 ULP on most inputs), then `sqrtdfbf16` (double-rounded).
 
-Requires Qt 6 (Core, Gui, Widgets), CMake, and MPFR with development headers.
+ulpscope runs on x86-64 Linux: it reads ELF symbol tables and calls
+functions through the System V calling conventions.
+
+### New in 0.2.0
+
+- `ulpscope-check`, a headless checker for CI: exit status, JSON reports, a
+  regression gate against a baseline, and two builds compared side by side.
+- Vector (SIMD) functions: glibc libmvec and OpenMP `declare simd` symbols,
+  SSE and AVX2, with lane-bug detection.
+- glibc's IFUNC entry points are now listed, so most of libm and libmvec is
+  visible.
+- `cmake --install`, an Arch PKGBUILD and an openSUSE spec.
 
 ---
 
@@ -471,13 +511,34 @@ cmake --build build --target ulpscope_bench   # repaint time and painted pixels
 `cmake --install build` puts `ulpscope` and `ulpscope-check` in `bin/`, and the
 demo library in `lib/ulpscope/`, where the installed GUI finds it.
 
-Packages are built from a release tag:
+```sh
+sudo cmake --install build --prefix /usr/local
+```
 
-- **Arch Linux**: `packaging/arch/PKGBUILD`, then `makepkg -si`.
-- **openSUSE**: `packaging/opensuse/ulpscope.spec`, for `rpmbuild` or the Open
-  Build Service.
+Packages build from the [v0.2.0](https://github.com/udaykiriti/ulpscope/releases/tag/v0.2.0)
+tag and run the test suite while building.
 
-Both run the test suite while building.
+**Arch Linux**
+
+```sh
+mkdir ulpscope-pkg && cd ulpscope-pkg
+curl -LO https://raw.githubusercontent.com/udaykiriti/ulpscope/v0.2.0/packaging/arch/PKGBUILD
+makepkg -si
+```
+
+**openSUSE**
+
+```sh
+sudo zypper install rpm-build
+mkdir -p ~/rpmbuild/SOURCES
+curl -L -o ~/rpmbuild/SOURCES/ulpscope-0.2.0.tar.gz \
+  https://github.com/udaykiriti/ulpscope/archive/refs/tags/v0.2.0.tar.gz
+curl -LO https://raw.githubusercontent.com/udaykiriti/ulpscope/v0.2.0/packaging/opensuse/ulpscope.spec
+rpmbuild -ba ulpscope.spec
+sudo zypper install ~/rpmbuild/RPMS/x86_64/ulpscope-0.2.0-0.x86_64.rpm
+```
+
+The spec also works as is on the Open Build Service.
 
 ---
 
