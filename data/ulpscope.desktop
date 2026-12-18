@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ulpscope
+GenericName=ULP error explorer
+Comment=Check low-precision math functions against a correctly rounded reference
+Exec=ulpscope
+Icon=ulpscope
+Terminal=false
+Categories=Science;Math;
+Keywords=float;bfloat16;fp8;ULP;MPFR;libm;

@@ -217,8 +217,12 @@ int main(int argc, char **argv) {
                    r.format.c_str(), (unsigned long long)r.total,
                    (unsigned long long)r.mismatchCount, (unsigned long long)r.maxUlp,
                    r.sampled ? "  (sampled)" : "");
-      if (r.mismatchCount)
+      if (r.mismatchCount) {
         ++bad;
+        const WorstCase &w = r.worst.front();
+        std::fprintf(out, "    worst: input 0x%llx (%.9g) expected %.9g, got %.9g\n",
+                     (unsigned long long)w.inputBits, w.input, w.expected, w.actual);
+      }
     }
     std::fprintf(out, "%s: %d of %zu functions above %llu ULP or failing\n",
                  bad ? "FAIL" : "PASS", bad, rows.size(),

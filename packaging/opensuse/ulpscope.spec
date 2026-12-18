@@ -40,5 +40,7 @@ functions, and ships a GUI (ulpscope) and a CI checker (ulpscope-check).
 %{_bindir}/ulpscope
 %{_bindir}/ulpscope-check
 %{_libdir}/ulpscope/
+%{_datadir}/applications/ulpscope.desktop
+%{_datadir}/icons/hicolor/scalable/apps/ulpscope.svg
 
 %changelog

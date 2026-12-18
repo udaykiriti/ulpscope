@@ -4,6 +4,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
+#include <cstdint>
+#include <cstdio>
 #include <map>
 
 namespace ulpscope {
@@ -11,6 +13,24 @@ namespace ulpscope {
 namespace {
 QString q(const std::string &s) { return QString::fromStdString(s); }
 const char *kClassKeys[5] = {"zero", "normal", "subnormal", "infinity", "nan"};
+
+// Strings rather than JSON numbers: JSON has no NaN or infinity, and those are
+// often exactly the failing values.
+QString num(double v) {
+  char buf[40];
+  std::snprintf(buf, sizeof buf, "%.17g", v);
+  return QString::fromLatin1(buf);
+}
+QString hex(uint64_t v) { return QStringLiteral("0x") + QString::number(v, 16); }
+// An error with no ULP distance (NaN against a number) is stored as the
+// largest uint64_t; JSON numbers cannot hold it, so it is written as null.
+QJsonValue ulpJson(uint64_t v) {
+  return v > uint64_t(INT64_MAX) ? QJsonValue(QJsonValue::Null) : QJsonValue(qint64(v));
+}
+uint64_t ulpFromJson(const QJsonValue &v) {
+  return v.isNull() ? UINT64_MAX : uint64_t(v.toInteger());
+}
+uint64_t unhex(const QJsonValue &v) { return v.toString().toULongLong(nullptr, 0); }
 } // namespace
 
 std::string reportToJson(const std::vector<FunctionSummary> &rows,
@@ -22,7 +42,7 @@ std::string reportToJson(const std::vector<FunctionSummary> &rows,
                   {"ok", r.ok},             {"sampled", r.sampled},
                   {"inputs", qint64(r.total)},
                   {"mismatches", qint64(r.mismatchCount)},
-                  {"max_ulp", qint64(r.maxUlp)},
+                  {"max_ulp", ulpJson(r.maxUlp)},
                   {"rms_ulp", r.rmsUlp}};
     if (!r.error.empty())
       o["error"] = q(r.error);
@@ -30,6 +50,17 @@ std::string reportToJson(const std::vector<FunctionSummary> &rows,
     for (int i = 0; i < 5; ++i)
       perClass[kClassKeys[i]] = qint64(r.mismatchesPerClass[i]);
     o["mismatches_by_class"] = perClass;
+    QJsonArray worst;
+    for (const WorstCase &w : r.worst)
+      worst.append(QJsonObject{{"input_bits", hex(w.inputBits)},
+                               {"input", num(w.input)},
+                               {"expected_bits", hex(w.expectedBits)},
+                               {"expected", num(w.expected)},
+                               {"actual_bits", hex(w.actualBits)},
+                               {"actual", num(w.actual)},
+                               {"ulp", ulpJson(w.ulpError)}});
+    if (!worst.isEmpty())
+      o["worst"] = worst;
     fns.append(o);
   }
   const QJsonObject root{{"tool", "ulpscope"},
@@ -65,11 +96,19 @@ bool reportFromJson(const std::string &text, std::vector<FunctionSummary> *rows,
     s.error = o["error"].toString().toStdString();
     s.total = uint64_t(o["inputs"].toInteger());
     s.mismatchCount = uint64_t(o["mismatches"].toInteger());
-    s.maxUlp = uint64_t(o["max_ulp"].toInteger());
+    s.maxUlp = ulpFromJson(o["max_ulp"]);
     s.rmsUlp = o["rms_ulp"].toDouble();
     const QJsonObject pc = o["mismatches_by_class"].toObject();
     for (int i = 0; i < 5; ++i)
       s.mismatchesPerClass[i] = uint64_t(pc[kClassKeys[i]].toInteger());
+    for (const QJsonValue &wv : o["worst"].toArray()) {
+      const QJsonObject w = wv.toObject();
+      s.worst.push_back({unhex(w["input_bits"]), unhex(w["expected_bits"]),
+                         unhex(w["actual_bits"]), w["input"].toString().toDouble(),
+                         w["expected"].toString().toDouble(),
+                         w["actual"].toString().toDouble(),
+                         ulpFromJson(w["ulp"])});
+    }
     rows->push_back(s);
   }
   return true;

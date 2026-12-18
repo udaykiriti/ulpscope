@@ -3,6 +3,7 @@
 **Exhaustive ULP verification for bf16, f16 and fp8, and sampled checks for
 f32, f64 and SIMD vector math.**
 
+[![CI](https://github.com/udaykiriti/ulpscope/actions/workflows/ci.yml/badge.svg)](https://github.com/udaykiriti/ulpscope/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/tag/udaykiriti/ulpscope?label=release)](https://github.com/udaykiriti/ulpscope/tags)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
 ![Qt 6](https://img.shields.io/badge/GUI-Qt%206-41CD52?logo=qt&logoColor=white)
@@ -74,7 +75,7 @@ More: [features](docs/features.md) · [checking your own library](docs/your-libr
 ## Command line and CI
 
 ```sh
-ulpscope-check libm.so.6 sinf expf --format f32     # fail on any mismatch
+ulpscope-check /lib64/libm.so.6 sinf expf             # fail on any mismatch
 ulpscope-check build/libfoo.so --tolerance 1        # allow 1 ULP
 ulpscope-check build/libfoo.so --json report.json   # machine-readable report
 ulpscope-check build/libfoo.so --baseline main.json # fail only on regressions
@@ -82,7 +83,8 @@ ulpscope-check new/libfoo.so --compare old/libfoo.so  # two builds side by side
 ```
 
 Exit status: 0 pass, 1 a function is above tolerance or worse than before,
-2 usage or load error. See [docs/cli.md](docs/cli.md) for what counts as a
+2 usage or load error. A failing function's worst input is printed, and the
+JSON report lists its ten worst. See [docs/cli.md](docs/cli.md) for what counts as a
 regression and a GitHub Actions example.
 
 ## Installing

@@ -255,9 +255,13 @@ static void testNarrowFormats() {
     check(fmt.decode(fmt.infinity()) ==
               std::numeric_limits<double>::infinity(),
           "infinity decodes to infinity");
-    check(encodeRounded(fmt.maxFinite(), fmt) ==
-              fmt.expField() | fmt.fracMask(),
-          "max finite round trips");
+    // The largest finite pattern is not always "every bit set": e4m3 spends
+    // that on NaN, and e5m2 has infinities above it.
+    {
+      const uint64_t top = encodeRounded(fmt.maxFinite(), fmt);
+      check(fmt.decode(top) == fmt.maxFinite() && !std::isfinite(fmt.decode(top + 1)),
+            "max finite round trips and is the last finite pattern");
+    }
     check(encodeRounded(fmt.maxFinite() * 2, fmt) == fmt.infinity(),
           "2x max finite overflows");
 
@@ -397,6 +401,8 @@ static void testReport() {
     f.mismatchCount = mis;
     f.maxUlp = ulp;
     f.mismatchesPerClass[1] = mis;
+    if (mis)
+      f.worst.push_back({0x3f80, 0x7fc0, 0x3f81, 1.0, NAN, 1.0078125, UINT64_MAX});
     return f;
   };
   const std::vector<FunctionSummary> base{row("a", true, 100, 2, 1), row("b", true, 100, 0, 0),
@@ -406,7 +412,11 @@ static void testReport() {
   std::string err;
   check(reportFromJson(reportToJson(base, "lib.so", 0), &back, &err) &&
             back.size() == 4 && back[0].mismatchCount == 2 &&
-            back[0].mismatchesPerClass[1] == 2 && !back[3].ok,
+            back[0].mismatchesPerClass[1] == 2 && !back[3].ok &&
+            back[0].worst.size() == 1 && back[0].worst[0].inputBits == 0x3f80 &&
+            std::isnan(back[0].worst[0].expected) &&
+            back[0].worst[0].actual == 1.0078125 &&
+            back[0].worst[0].ulpError == UINT64_MAX,
         "report survives a JSON round trip");
   check(!reportFromJson("{\"x\":1}", &back, &err), "foreign JSON is refused");
   check(findRegressions(base, base).empty(), "a report does not regress against itself");
@@ -420,6 +430,13 @@ static void testReport() {
              row("broken", false, 0, 0, 0)});
   // a: rate and max ULP; b: stops running; new: not clean; gone: missing.
   check(worse.size() == 5, "every kind of regression is reported");
+}
+
+static void testLoadFailureIsReported() {
+  DynamicLibrary lib;
+  std::string err;
+  check(!lib.load("/nonexistent/libnothing.so", &err) && !err.empty(),
+        "a library that cannot load reports why, without crashing");
 }
 
 static void testVectorAbi(const char *so) {
@@ -438,6 +455,15 @@ static void testVectorAbi(const char *so) {
   check(!parseVectorAbi("sinf", &c, &n, &scalar), "scalar name is not vector");
   check(MpfrRef::resolveBase("_ZGVcN8v_expf") == "exp", "vector name resolves");
   check(DynamicLibrary::inferArgCount("_ZGVbN2vv_atan2") == 2, "vector arity");
+  auto fmtOf = [](const char *sym) {
+    const int i = FloatFormat::indexImpliedByName(sym);
+    return i < 0 ? std::string("none") : std::string(FloatFormat::all()[i].name);
+  };
+  check(fmtOf("sinf") == "f32", "float ABI name implies f32");
+  check(fmtOf("sqrt_double") == "f64", "double ABI name implies f64");
+  check(fmtOf("sqrtbf16_d") == "bf16", "double wrapper keeps its bf16 format");
+  check(fmtOf("powbf16_d") == "bf16", "two-argument double wrapper keeps bf16");
+  check(fmtOf("sqrt") == "none", "a bare name implies no format");
   check(FloatFormat::all()[FloatFormat::indexImpliedByName("_ZGVbN2v_sin")].name ==
             std::string("f64"),
         "vector double implies f64");
@@ -506,7 +532,7 @@ static void testAgainstCompilerRounding() {
     std::memcpy(&tb, &theirs, sizeof(tb));
     if (mine != tb) {
       if (bfBad < 4)
-        std::printf("  bf16 %.17g: mine %04x, compiler %04x\n", v, mine, tb);
+        std::printf("  bf16 %.17g: mine %04x, compiler %04x\n", v, unsigned(mine), unsigned(tb));
       ++bfBad;
     }
   }
@@ -524,8 +550,8 @@ static void testAgainstCompilerRounding() {
     std::memcpy(&tb, &theirs, sizeof(tb));
     if (mine != tb) {
       if (f16Bad < 4)
-        std::printf("  f16 denormal %.17g: mine %04x, compiler %04x\n", v, mine,
-                    tb);
+        std::printf("  f16 denormal %.17g: mine %04x, compiler %04x\n", v, unsigned(mine),
+                    unsigned(tb));
       ++f16Bad;
     }
   }
@@ -964,6 +990,7 @@ int main(int argc, char **argv) {
   testSweep(so);
   testVectorAbi(so);
   testReport();
+  testLoadFailureIsReported();
   testScan(so);
 
   std::printf("%d/%d checks passed\n", checks - failures, checks);

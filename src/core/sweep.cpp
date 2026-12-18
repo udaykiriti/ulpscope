@@ -104,6 +104,11 @@ std::vector<FunctionSummary> LibrarySweep::run(
       sum.rmsUlp = r.rmsUlp;
       for (int i = 0; i < 5; ++i)
         sum.mismatchesPerClass[i] = r.mismatchesPerClass[i];
+      for (size_t i = 0; i < r.worst.size() && i < FunctionSummary::kWorstKept; ++i) {
+        const Sample &w = *r.worst[i];
+        sum.worst.push_back({w.inputBits, w.expectedBits, w.actualBits, w.input,
+                             w.expected, w.actual, w.ulpError});
+      }
     }
 
     out.push_back(sum);

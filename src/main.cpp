@@ -22,11 +22,7 @@ int selfTest(const QString &outPath, QApplication &app) {
   w.resize(1400, 900);
   w.show();
 
-#ifndef ULPSCOPE_DEMO_SO
-  const QString demo = QStringLiteral("ulpscope_demo");
-#else
-  const QString demo = QStringLiteral(ULPSCOPE_DEMO_SO);
-#endif
+  const QString demo = MainWindow::demoLibraryPath();
 
   QString error;
   if (!w.openLibrary(demo, &error)) {
@@ -123,6 +119,10 @@ int main(int argc, char **argv) {
   app.setApplicationVersion(QStringLiteral("0.2.0"));
 
   const QStringList args = app.arguments();
+  if (args.size() >= 2 && args[1] == QLatin1String("--version")) {
+    std::printf("ulpscope %s\n", qPrintable(app.applicationVersion()));
+    return 0;
+  }
   if (args.size() >= 2 && args[1] == QLatin1String("--selftest"))
     return selfTest(args.size() >= 3 ? args[2] : QString(), app);
 

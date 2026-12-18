@@ -94,7 +94,25 @@ int FloatFormat::indexImpliedByName(const std::string &symbol) {
     if (symbol.size() > n && symbol.compare(symbol.size() - n, n, s.text) == 0)
       return indexByName(s.format);
   }
-  return -1;
+  // No format suffix, but the ABI says it: "sinf" is an f32 function and
+  // "sqrt_double" an f64 one. Checking them as bf16 would double-round.
+  switch (guessCallConv(symbol)) {
+  case CallConv::Float: return indexByName("f32");
+  case CallConv::Double: {
+    // A double-ABI wrapper keeps its real format before the suffix:
+    // "sqrtbf16_d" is a bf16 function called through double.
+    for (const char *w : {"_double", "_d"}) {
+      const size_t n = std::char_traits<char>::length(w);
+      if (symbol.size() > n && symbol.compare(symbol.size() - n, n, w) == 0) {
+        const int inner = indexImpliedByName(symbol.substr(0, symbol.size() - n));
+        if (inner >= 0)
+          return inner;
+      }
+    }
+    return indexByName("f64");
+  }
+  default: return -1;
+  }
 }
 
 double FloatFormat::decode(uint64_t bits) const {

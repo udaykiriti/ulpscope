@@ -150,8 +150,10 @@ bool DynamicLibrary::load(const std::string &path, std::string *error) {
   // than halfway through a scan.
   handle_ = ::dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
   if (!handle_) {
+    // One call only: dlerror() clears the message, so a second call is null.
+    const char *msg = ::dlerror();
     if (error)
-      *error = ::dlerror() ? ::dlerror() : "dlopen failed";
+      *error = msg ? msg : "dlopen failed";
     return false;
   }
   path_ = path;

@@ -10,6 +10,17 @@
 
 namespace ulpscope {
 
+// One failing input, kept so a report can say where a function is wrong.
+struct WorstCase {
+  uint64_t inputBits = 0;
+  uint64_t expectedBits = 0;
+  uint64_t actualBits = 0;
+  double input = 0.0;
+  double expected = 0.0;
+  double actual = 0.0;
+  uint64_t ulpError = 0;
+};
+
 // Runs one function to completion, recording progress as it goes.
 struct FunctionSummary {
   std::string symbol;
@@ -29,6 +40,10 @@ struct FunctionSummary {
   // One-sample-per-class counts of *where* the errors are, so two functions
   // can be compared without re-running either.
   uint64_t mismatchesPerClass[5] = {0, 0, 0, 0, 0};
+  // The largest errors, worst first; at most kWorstKept. For a function of
+  // several arguments only the first, the one that varies, is recorded.
+  static constexpr size_t kWorstKept = 10;
+  std::vector<WorstCase> worst;
 };
 
 // A sweep over every function in a library that ulpscope can both call and

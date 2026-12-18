@@ -1,5 +1,6 @@
 #include "ui/mainwindow.h"
 
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -47,17 +48,23 @@ using namespace ulpscope;
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   buildUi();
   restoreLayout();
+  loadLibrary(demoLibraryPath());
+}
+
+QString MainWindow::demoLibraryPath() {
 #ifndef ULPSCOPE_DEMO_SO
-  const QString demo = QStringLiteral("ulpscope_demo");
+  QString demo = QStringLiteral("ulpscope_demo");
 #else
   QString demo = QStringLiteral(ULPSCOPE_DEMO_SO);
 #endif
 #ifdef ULPSCOPE_DEMO_INSTALLED
-  // An installed copy has no build tree; use the demo installed beside it.
+  // An installed copy has no build tree; use the demo installed beside it,
+  // relative to the binary so a relocated install or an AppImage finds it too.
   if (!QFileInfo::exists(demo))
-    demo = QStringLiteral(ULPSCOPE_DEMO_INSTALLED);
+    demo = QCoreApplication::applicationDirPath() + QLatin1Char('/') +
+           QStringLiteral(ULPSCOPE_DEMO_INSTALLED);
 #endif
-  loadLibrary(demo);
+  return demo;
 }
 
 MainWindow::~MainWindow() {
@@ -299,7 +306,8 @@ void MainWindow::buildUi() {
   modeBox_->addItem(QStringLiteral("Range"), static_cast<int>(ScanMode::Range));
 
   sampleBox_ = new QSpinBox(options);
-  sampleBox_->setRange(1, 4000000000ll);
+  // QSpinBox holds an int: a larger maximum wraps negative and pins it at 1.
+  sampleBox_->setRange(1, std::numeric_limits<int>::max());
   sampleBox_->setValue(1 << 20);
 
   rangeLo_ = new QSpinBox(options);

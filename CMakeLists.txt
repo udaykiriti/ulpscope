@@ -56,7 +56,7 @@ qt_add_executable(ulpscope
 target_link_libraries(ulpscope PRIVATE ulpscope_core Qt6::Widgets)
 target_compile_definitions(ulpscope PRIVATE
   ULPSCOPE_DEMO_SO="$<TARGET_FILE:ulpscope_demo>"
-  ULPSCOPE_DEMO_INSTALLED="${CMAKE_INSTALL_FULL_LIBDIR}/ulpscope/$<TARGET_FILE_NAME:ulpscope_demo>"
+  ULPSCOPE_DEMO_INSTALLED="../${CMAKE_INSTALL_LIBDIR}/ulpscope/$<TARGET_FILE_NAME:ulpscope_demo>"
 )
 add_dependencies(ulpscope ulpscope_demo)
 
@@ -90,3 +90,5 @@ add_dependencies(ulpscope_bench ulpscope_demo)
 
 install(TARGETS ulpscope ulpscope-check RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(TARGETS ulpscope_demo LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/ulpscope)
+install(FILES data/ulpscope.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES data/ulpscope.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)

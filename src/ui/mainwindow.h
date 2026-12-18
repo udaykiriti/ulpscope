@@ -43,6 +43,8 @@ class MainWindow : public QMainWindow {
   Q_OBJECT
 
 public:
+  // The demo library: the build tree's copy, else the installed one.
+  static QString demoLibraryPath();
   explicit MainWindow(QWidget *parent = nullptr);
   ~MainWindow() override;
 
